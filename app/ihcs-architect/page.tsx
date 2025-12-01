@@ -220,75 +220,123 @@ export default function IHCSArchitect() {
     chapterIndex: number,
     companyNameParam: string,
     businessType: string
-  ): Promise<{ html_content: string; status: string }> => {
+  ): Promise<{ html_content: string; status: string; error?: string }> => {
     // Map chapter index to Seksyen number
     const chapterLabel = `Seksyen ${chapterIndex + 1}`
 
-    // Construct payload - single row for JamAI
-    const payload = [
-      {
-        company_name: companyNameParam,
-        business_type: businessType,
-        user_answer: userAnswer,
-        chapter_number: chapterLabel,
-        language: 'Bahasa Malaysia'
-      }
-    ]
+    // Construct payload for single answer validation
+    const payload = {
+      company_name: companyNameParam,
+      business_type: businessType,
+      user_answer: userAnswer,
+      chapter_number: chapterLabel,
+      language: 'Bahasa Malaysia'
+    }
 
     try {
-      console.log('🚀 Sending to Backend:', payload) // Debug Log 1
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      console.log('🚀 [IHCS] Sending Payload to Validation API:', JSON.stringify(payload, null, 2))
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
 
-      const response = await fetch('/api/generate-ihcs', {
+      const response = await fetch('/api/validate-ihcs-answer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: payload })
+        body: JSON.stringify(payload)
       })
 
+      console.log('📡 [IHCS] Response Status:', response.status, response.statusText)
+
+      // Handle different HTTP status codes
       if (!response.ok) {
-        throw new Error(`Network Error: ${response.statusText}`)
+        let errorMessage = `HTTP ${response.status}: ${response.statusText}`
+        
+        try {
+          const errorData = await response.json()
+          console.log('❌ [IHCS] Error Response Body:', JSON.stringify(errorData, null, 2))
+          
+          // Extract error message from response
+          if (errorData.error) {
+            errorMessage = errorData.error
+          } else if (errorData.details) {
+            errorMessage = errorData.details
+          } else if (errorData.message) {
+            errorMessage = errorData.message
+          }
+        } catch (parseError) {
+          console.error('Failed to parse error response:', parseError)
+        }
+        
+        return {
+          html_content: '',
+          status: 'error',
+          error: errorMessage
+        }
       }
 
       const result = await response.json()
-      console.log('📩 Raw JamAI Response:', result) // Debug Log 2: CHECK THIS IN CONSOLE
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      console.log('📩 [IHCS] Raw API Response:', JSON.stringify(result, null, 2))
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
 
       // --- ROBUST DATA EXTRACTION START ---
-      // We try multiple paths to find the data, just in case
       let generatedHTML = ''
 
-      // Path 1: Standard JamAI Action Table response
-      if (result.rows && result.rows[0]?.columns?.formal_content?.text) {
-        generatedHTML = result.rows[0].columns.formal_content.text
-      } 
-      // Path 2: Alternative structure (from our API wrapper)
-      else if (result.results && result.results[0]?.formal_content) {
-        generatedHTML = result.results[0].formal_content
-      }
-      // Path 3: Direct column access (simplified response)
-      else if (result.html_content) {
+      // Path 1: Validation API response (our new endpoint)
+      if (result.html_content) {
         generatedHTML = result.html_content
+        console.log('✅ [IHCS] Extracted from: result.html_content (Validation API)')
       }
-      // Path 4: Direct formal_content property
+      // Path 2: Alternative - formal_content
       else if (result.formal_content) {
         generatedHTML = result.formal_content
+        console.log('✅ [IHCS] Extracted from: result.formal_content')
+      }
+      // Path 3: Standard JamAI Action Table response
+      else if (result.rows && result.rows[0]?.columns?.formal_content?.text) {
+        generatedHTML = result.rows[0].columns.formal_content.text
+        console.log('✅ [IHCS] Extracted from: result.rows[0].columns.formal_content.text')
+      } 
+      // Path 4: Alternative structure (from API wrapper)
+      else if (result.results && result.results[0]?.formal_content) {
+        generatedHTML = result.results[0].formal_content
+        console.log('✅ [IHCS] Extracted from: result.results[0].formal_content')
+      }
+      // Path 5: Check if chapters array exists (full generation response)
+      else if (result.chapters && result.chapters[chapterIndex]) {
+        generatedHTML = result.chapters[chapterIndex].content || result.chapters[chapterIndex].formalContent
+        console.log('✅ [IHCS] Extracted from: result.chapters[' + chapterIndex + ']')
       }
       
       if (!generatedHTML) {
-        console.error('❌ Could not find "formal_content" in response. Check Column Names!')
-        console.error('Response structure:', JSON.stringify(result, null, 2))
-        throw new Error('Data missing from response')
+        console.error('❌ [IHCS] Could not find html_content or formal_content in response!')
+        console.error('Available keys:', Object.keys(result))
+        return {
+          html_content: '',
+          status: 'error',
+          error: 'Response structure is invalid. Expected html_content or formal_content field.'
+        }
       }
+      
+      console.log('📝 [IHCS] Generated HTML Length:', generatedHTML.length, 'characters')
+      console.log('📝 [IHCS] HTML Preview:', generatedHTML.substring(0, 200) + '...')
+      console.log('📊 [IHCS] Compliance Status:', result.status || result.compliance_score || 'N/A')
       // --- ROBUST DATA EXTRACTION END ---
 
       return {
         html_content: generatedHTML,
-        status: 'success'
+        status: result.success ? 'success' : (result.status || 'success')
       }
     } catch (error) {
-      console.error('🔥 CRITICAL ERROR:', error)
+      console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      console.error('🔥 [IHCS] CRITICAL ERROR:', error)
+      console.error('Error Details:', (error as Error).message)
+      console.error('Error Stack:', (error as Error).stack)
+      console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
+      
       return {
-        // We return the error as text so you can see it in the chat bubble
-        html_content: `<div class='alert alert-danger'>System Error: ${(error as Error).message}</div>`,
-        status: 'error'
+        html_content: '',
+        status: 'error',
+        error: `System Error: ${(error as Error).message}`
       }
     }
   }
